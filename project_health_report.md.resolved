@@ -1,0 +1,251 @@
+# 🏥 The Engineering Manifesto: PromptPlease (`fbppls-main`)
+
+**Date:** January 1, 2026
+**Version:** 3.0 (The Deep Dive)
+**Status:** Pre-Alpha Architecture Audit
+**Audience:** CTO / Lead Architect / Senior Engineering Team
+
+---
+
+## 📑 Table of Contents
+
+1.  [Executive Summary](#1-executive-summary)
+2.  [Frontend Architecture (The "Brain")](#2-frontend-architecture)
+3.  [Backend & Database Strategy](#3-backend--database-strategy)
+4.  [Security & Risk Analysis (Zero Trust)](#4-security--risk-analysis)
+5.  [Performance Engineering (Core Web Vitals)](#5-performance-engineering)
+6.  [Search Engine Optimization (SEO) & Discovery](#6-seo--discovery)
+7.  [Quality Assurance (QA) & Testing Pyramid](#7-quality-assurance-qa)
+8.  [DevOps, CI/CD & Infrastructure](#8-devops-cicd--infrastructure)
+9.  [Legal, Compliance & Content Safety](#9-legal-compliance--content-safety)
+10. [Cost Analysis & Scalability](#10-cost-analysis--scalability)
+11. [Immediate Action Plan](#11-immediate-action-plan)
+
+---
+
+## 1. 📢 Executive Summary
+
+**The Good**: You have successfully built a "Steel Thread" prototype. Users can log in (Supabase Auth), view a UI (React/Tailwind), and upload assets (Storage). This puts you in the top 10% of MVP starts.
+
+**The Warning**: The project is currently a "Potemkin Village." It looks complete from the outside, but behind the facade, the data flow is broken (mock data), the SEO is non-existent (SPA limitations), and the security model relies on "hiding buttons."
+
+**The Mission**: We must transition from **"Prototyping Mode"** (Speed > Quality) to **"Engineering Mode"** (Scalability > Speed). This document outlines the step-by-step transformation required to handle 100,000+ users.
+
+---
+
+## 2. 🧠 Frontend Architecture
+
+### 2.1 The "Feature-Sliced" Design Pattern
+Your current `pages/` directory uses a "Flat Structure" (32 files in one folder). This works for 5 pages. It fails at 50.
+
+**Recommendation**: Adopt **Feature-Sliced Design (FSD)**.
+*   **Concept**: Group code by *Business Domain*, not *Tech Layer*.
+*   **Why**: When you delete the "Creator Studio" feature, you should delete ONE folder, not hunt for files across `components`, `hooks`, `pages`, and `types`.
+
+```text
+src/
+├── features/                 <-- Vertical Slices
+│   ├── auth/                 (Login, Signup, Recovery)
+│   ├── feed/                 (Infinite Scroll, Filtering, PostCard)
+│   ├── creation/             (Canvas, Upload, Tagging)
+│   └── analytics/            (Charts, CSV Export)
+├── shared/                   <-- Horizontal Layers
+│   ├── ui/                   (Button, Modal, Input - Pure UI)
+│   ├── api/                  (Supabase Client, Axios)
+│   └── hooks/                (useDebounce, useMediaQuery)
+```
+
+### 2.2 State Management: Server vs. Client
+You are largely relying on local `useState`. This is fine for form inputs, but dangerous for data.
+*   **Server State (React Query / TanStack Query)**:
+    *   Do NOT put API data in Redux. Use React Query.
+    *   **Why**: It handles Caching, Refetching on Focus, Deduplication, and Loading States automatically.
+    *   *Implementation*: Wrap [App.tsx](file:///c:/Users/Faiz/Downloads/fbppls-main/fbppls-main/App.tsx) with `<QueryClientProvider>`.
+*   **Client State (Zustand)**:
+    *   For global UI preferences (Dark Mode, Sidebar Open/Close), use `Zustand`. It is 10x lighter than Redux.
+
+### 2.3 Component Design Principles
+*   **Atomic Design**:
+    *   **Atoms**: `Button`, `Icon`, `Text` (Unbreakable).
+    *   **Molecules**: `SearchBar` (Input + Button), `UserChip` (Avatar + Name).
+    *   **Organisms**: `Navbar`, `FeedList`, `Footer`.
+*   **Container/Presenter Pattern**:
+    *   Separate *Logic* (`PostListContainer.tsx` - fetches data) from *View* (`PostListView.tsx` - renders HTML). This makes testing the UI trivial.
+
+---
+
+## 3. 🗄️ Backend & Database Strategy
+
+### 3.1 Schema Normalization
+Your database needs to be resilient to change.
+*   **Current Risk**: Making `tags` a simple text array `['cyberpunk', 'neon']`.
+*   **Better Approach**: Many-to-Many Relationship.
+    *   `posts` table.
+    *   `tags` table (id, name).
+    *   `post_tags` junction table (post_id, tag_id).
+    *   *Why?* Allows you to query "Show me the most popular tags" instantly.
+
+### 3.2 Indexes & Query Performance
+Supabase (Postgres) is fast, but it will choke if you don't index properly.
+*   **Mandatory Indexes**:
+    *   `posts(creator_id)` -> Faster Profile page loads.
+    *   `posts(created_at DESC)` -> Faster Home Feed queries.
+    *   `posts(title gin_trgm_ops)` -> Faster Search (fuzzy matching).
+
+### 3.3 RPC vs. Client Queries
+*   **Client Queries**: `supabase.from('posts').select('*')`. Good for simple stuff.
+*   **RPC (Remote Procedure Calls)**: Write SQL functions for complex logic.
+    *   *Example*: `get_feed_for_user(user_id)`.
+    *   *Benefits*: Reduces network trips (one request vs. three), keeps complex logic on the server.
+
+---
+
+## 4. 🛡️ Security & Risk Analysis
+
+### 4.1 The "Zero Trust" Frontend
+**axiom**: "The frontend is compromised."
+A user can copy your auth token and use `curl` to send ANY request they want. Hiding a "Delete" button in React does nothing.
+
+### 4.2 Row Level Security (RLS) - The Firewall
+You must write policies that cover every CRUD operation.
+*   **Select**: [(is_public = true) OR (auth.uid() = creator_id)](file:///c:/Users/Faiz/Downloads/fbppls-main/fbppls-main/App.tsx#48-107)
+*   **Insert**: `auth.uid() = creator_id` (User connects content to themselves).
+*   **Update**: `auth.uid() = creator_id` (Only owner edits).
+*   **Delete**: `auth.uid() = creator_id` (Only owner deletes).
+
+### 4.3 Content Security Policy (CSP)
+Prevent **XSS (Cross-Site Scripting)**.
+*   Configure your HTTP headers to block scripts from unauthorized domains.
+*   *Why?* If a user finds a way to inject `<script>sendCookiesToHacker()</script>` into a Prompt description, your users get hacked.
+
+---
+
+## 5. ⚡ Performance Engineering
+
+### 5.1 Core Web Vitals (The Google Standards)
+*   **LCP (Largest Contentful Paint)**: < 2.5s.
+    *   *Strategy*: Prioritize loading the "Hero Image" of the prompt. Use `<img fetchpriority="high" />`.
+*   **CLS (Cumulative Layout Shift)**: < 0.1.
+    *   *Strategy*: Reserve space for images before they load. Use `aspect-ratio` CSS.
+*   **INP (Interaction to Next Paint)**: < 200ms.
+    *   *Strategy*: Avoid heavy JS computations on the main thread.
+
+### 5.2 Image Optimization Pipeline
+*   **Problem**: Users upload 10MB PNGs.
+*   **Solution**: Supabase Storage Transformations.
+    *   Automatically serve `.webp` or `.avif` formats.
+    *   Request specific sizes: `url + '?width=400'` for thumbnails, `url + '?width=1200'` for details.
+
+### 5.3 Code Splitting
+*   Use `React.lazy()` for **Routes**. (Don't load "Settings" code on "Home").
+*   Use `React.lazy()` for **Heavy Modals**. (Don't load the "Image Cropper" until the user clicks "Upload").
+
+---
+
+## 6. 🔎 SEO & Discovery
+
+### 6.1 The "Empty Shell" Crisis
+Single Page Apps (SPAs) render empty HTML.
+*   **Google**: *Can* render JS, but it puts you in a slow queue.
+*   **Twitter/Discord/LinkedIn**: *Cannot* render JS. Your links look broken.
+
+### 6.2 The Solution: Dynamic Metadata
+Using `react-helmet-async` is mandatory.
+*   **Title**: Unique per page. "Cyberpunk City | PromptPlease"
+*   **Description**: First 160 chars of the prompt description.
+*   **OG:Image**: The generated image URL.
+
+### 6.3 Structured Data (JSON-LD)
+Speak Google's language. Inject this into the head:
+```json
+{
+  "@context": "https://schema.org",
+  "@type": "VisualArtwork",
+  "name": "Cyberpunk 2077 Prompt",
+  "artist": "Faiz"
+}
+```
+This allows Google Images to show "Created by PromptPlease" labels.
+
+---
+
+## 7. 🧪 Quality Assurance (QA)
+
+### 7.1 The Testing Pyramid
+1.  **Unit Tests (Vitest)**: 70% of tests. Fast. Test logic functions (`calculatePayout()`, `formatDate()`).
+2.  **Integration Tests (React Testing Library)**: 20%. Test components (`<LoginButton>`). "Does clicking this fire the right callback?"
+3.  **E2E Tests (Playwright)**: 10%. Slow but crucial. "Go to site > Log in > Create Post > Verify it appears."
+
+### 7.2 Visual Regression Testing (Storybook)
+*   Create a Storybook for your UI components.
+*   *Why?* Ensure backend changes don't accidentally break the "Sign Up" button layout.
+
+---
+
+## 8. 🏗️ DevOps, CI/CD & Infrastructure
+
+### 8.1 The Pipeline
+Never deploy from `localhost`.
+*   **GitHub Actions**:
+    *   **On Pull Request**: Run `npm test`, `npm run lint`, `npm run typecheck`. if fail -> Block Merge.
+    *   **On Merge to Main**: Deploy to Vercel Production.
+
+### 8.2 Environment Strategy
+*   **Development**: `.env.local`. Pointing to `supabase-dev` project.
+*   **Staging**: `.env.staging`. Pointing to `supabase-staging` project. (Replice of prod).
+*   **Production**: `.env.production`. Real user data.
+
+### 8.3 Monitoring & Observability
+*   **Sentry**: For error tracking. (Who crashed? Why?)
+*   **LogRocket**: For session replay. (Watch *how* the user broke the app).
+*   **Supabase Dashboard**: Monitor slow queries.
+
+---
+
+## 9. ⚖️ Legal, Compliance & Content Safety
+
+### 9.1 Content Moderation
+You are hosting User Generated Content (UGC). This is high risk.
+*   **Automated**: Use OpenAI API to scan new prompts for "Not Safe For Work" (NSFW) or hate speech *before* saving to DB.
+*   **Manual**: Build the [Admin](file:///c:/Users/Faiz/Downloads/fbppls-main/fbppls-main/pages/Admin.tsx#5-116) dashboard to allow "Flagging" and "Banning".
+
+### 9.2 GDPR / CCPA
+*   **Right to Deletion**: You must be able to nuke a user *and* all their data if they ask.
+*   **Data Export**: You must provide a JSON dump of their data.
+*   **Cookie Consent**: If you use Analytics, you must ask permission in EU.
+
+---
+
+## 10. 💰 Cost Analysis & Scalability
+
+### 10.1 The "Free Tier" illusion
+Supabase Free Tier is generous, but:
+*   **Database**: 500MB limit. (You will hit this fast if you store logs in DB).
+*   **Storage**: 1GB limit. (Images are heavy).
+*   **Bandwidth**: 2GB/month.
+
+### 10.2 Optimization Strategy
+*   **Offload Logs**: Don't store "User viewed page" in Postgres. Use Google Analytics or Mixpanel.
+*   **Cache Heavily**: Use `React Query` with `staleTime: 5 minutes` to stop hammering your own API.
+*   **CDN**: Vercel acts as a CDN for your static assets.
+
+---
+
+## 11. 🚨 Immediate Action Plan
+
+**Day 1-2: Security & Hygiene**
+1.  [ ] Audit all RLS policies.
+2.  [ ] Install `react-helmet-async` for Metadata.
+3.  [ ] Set up GitHub Repo & Vercel Pipeline.
+
+**Day 3-5: The Core Loop**
+4.  [ ] Replace `mockDb` with real `supabase` calls for Feature #1 (Feed).
+5.  [ ] Replace `mockDb` for Feature #2 (Create Post).
+
+**Day 6-7: Refactor**
+6.  [ ] Refactor folder structure to Features.
+7.  [ ] Add Error Boundaries (`Sentry`).
+
+---
+
+*End of Report. Prepared by Antigravity AI.*
