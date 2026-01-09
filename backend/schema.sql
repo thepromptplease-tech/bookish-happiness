@@ -109,7 +109,22 @@ create policy "Users can unlike posts."
   on post_likes for delete
   using ( auth.uid() = user_id );
 
--- Triggers to handle counters (Optional, but recommended for performance)
--- For this initial setup, we will handle counters via app logic or simple queries, 
--- but in production you'd want triggers to update `followers_count` on `profiles` 
--- and `likes` on `posts`.
+-- Function to handle new user creation
+create or replace function public.handle_new_user()
+returns trigger as $$
+begin
+  insert into public.profiles (id, handle, avatar_color, role)
+  values (
+    new.id,
+    split_part(new.email, '@', 1), -- Default handle from email
+    '#3b82f6', -- Default blue color
+    coalesce(new.raw_user_meta_data->>'role', 'user') -- Use metadata role or default to user
+  );
+  return new;
+end;
+$$ language plpgsql security definer;
+
+-- Trigger to call the function on new user creation
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();

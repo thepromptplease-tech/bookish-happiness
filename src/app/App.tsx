@@ -44,8 +44,14 @@ const AuthCallback = () => <div className="p-20 text-center"><h2 className="anim
 const RootRoute = () => {
   const { isAuthenticated, isLoading } = useAuth();
 
-  // Loading check removed as per user request to fix "infinite loading"
-  // if (isLoading) { return <Spinner /> }
+  // Show a simple loading state to prevent flickering of the Landing page
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-background-light dark:bg-background-dark">
+        <div className="animate-pulse text-xl font-bold text-gray-400">Loading...</div>
+      </div>
+    );
+  }
 
   return isAuthenticated ? <Navigate to="/home" replace /> : <Landing />;
 };
